@@ -1,0 +1,126 @@
+name: Build macOS App
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+    branches: [ main, master ]
+  workflow_dispatch:  # 允许手动触发
+
+jobs:
+  build-macos:
+    runs-on: macos-latest
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+
+    - name: Install dependencies
+      run: |
+        python -m pip install --upgrade pip
+        pip install requests rsa pycryptodome urllib3 pyinstaller pillow
+
+    - name: Convert icon to icns (if needed)
+      run: |
+        if [ -f "assets/tubiao/tubiao.png" ]; then
+          mkdir -p icon.iconset
+          # 生成多尺寸图标
+          sips -z 16 16     assets/tubiao/tubiao.png --out icon.iconset/icon_16x16.png
+          sips -z 32 32     assets/tubiao/tubiao.png --out icon.iconset/icon_16x16@2x.png
+          sips -z 32 32     assets/tubiao/tubiao.png --out icon.iconset/icon_32x32.png
+          sips -z 64 64     assets/tubiao/tubiao.png --out icon.iconset/icon_32x32@2x.png
+          sips -z 128 128   assets/tubiao/tubiao.png --out icon.iconset/icon_128x128.png
+          sips -z 256 256   assets/tubiao/tubiao.png --out icon.iconset/icon_128x128@2x.png
+          sips -z 256 256   assets/tubiao/tubiao.png --out icon.iconset/icon_256x256.png
+          sips -z 512 512   assets/tubiao/tubiao.png --out icon.iconset/icon_256x256@2x.png
+          sips -z 512 512   assets/tubiao/tubiao.png --out icon.iconset/icon_512x512.png
+          cp assets/tubiao/tubiao.png icon.iconset/icon_512x512@2x.png
+          # 转换为 icns
+          iconutil -c icns icon.iconset -o tubiao.icns
+          echo "ICON_PATH=tubiao.icns" >> $GITHUB_ENV
+        else
+          echo "ICON_PATH=" >> $GITHUB_ENV
+        fi
+
+    - name: Build with PyInstaller (Apple Silicon)
+      run: |
+        if [ -n "$ICON_PATH" ]; then
+          pyinstaller --onefile --windowed \
+            --name="HLS-Fly" \
+            --icon="$ICON_PATH" \
+            --target-arch=arm64 \
+            --osx-bundle-identifier=com.hlsfly.player \
+            HLS-Fly_play_mac.py
+        else
+          pyinstaller --onefile --windowed \
+            --name="HLS-Fly" \
+            --target-arch=arm64 \
+            --osx-bundle-identifier=com.hlsfly.player \
+            HLS-Fly_play_mac.py
+        fi
+        mv dist/HLS-Fly.app dist/HLS-Fly-arm64.app
+
+    - name: Build with PyInstaller (Intel)
+      run: |
+        rm -rf build dist/*.spec
+        if [ -n "$ICON_PATH" ]; then
+          pyinstaller --onefile --windowed \
+            --name="HLS-Fly" \
+            --icon="$ICON_PATH" \
+            --target-arch=x86_64 \
+            --osx-bundle-identifier=com.hlsfly.player \
+            HLS-Fly_play_mac.py
+        else
+          pyinstaller --onefile --windowed \
+            --name="HLS-Fly" \
+            --target-arch=x86_64 \
+            --osx-bundle-identifier=com.hlsfly.player \
+            HLS-Fly_play_mac.py
+        fi
+        mv dist/HLS-Fly.app dist/HLS-Fly-x86_64.app
+
+    - name: Create DMG (Apple Silicon)
+      run: |
+        brew install create-dmg
+        create-dmg \
+          --volname "HLS-Fly Installer" \
+          --window-pos 200 120 \
+          --window-size 600 400 \
+          --icon-size 100 \
+          --app-drop-link 450 185 \
+          "HLS-Fly-arm64.dmg" \
+          "dist/HLS-Fly-arm64.app" || true
+
+    - name: Create DMG (Intel)
+      run: |
+        create-dmg \
+          --volname "HLS-Fly Installer" \
+          --window-pos 200 120 \
+          --window-size 600 400 \
+          --icon-size 100 \
+          --app-drop-link 450 185 \
+          "HLS-Fly-x86_64.dmg" \
+          "dist/HLS-Fly-x86_64.app" || true
+
+    - name: Upload Apple Silicon App
+      uses: actions/upload-artifact@v4
+      with:
+        name: HLS-Fly-macOS-arm64
+        path: |
+          dist/HLS-Fly-arm64.app
+          HLS-Fly-arm64.dmg
+        retention-days: 30
+
+    - name: Upload Intel App
+      uses: actions/upload-artifact@v4
+      with:
+        name: HLS-Fly-macOS-x86_64
+        path: |
+          dist/HLS-Fly-x86_64.app
+          HLS-Fly-x86_64.dmg
+        retention-days: 30
